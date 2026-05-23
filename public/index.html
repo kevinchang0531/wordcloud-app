@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>即時文字雲</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/wordcloud2.js/1.2.2/wordcloud2.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0f0e17;
+      color: #fffffe;
+      font-family: 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    header {
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(255,255,255,0.04);
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+
+    header h1 { font-size: 1.2rem; font-weight: 700; letter-spacing: .05em; }
+
+    #counter {
+      font-size: .85rem;
+      color: #a7a9be;
+      background: rgba(255,255,255,0.06);
+      padding: 4px 12px;
+      border-radius: 20px;
+    }
+
+    #cloud-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      position: relative;
+    }
+
+    #wordcloud {
+      border-radius: 12px;
+      max-width: 100%;
+    }
+
+    #empty-hint {
+      position: absolute;
+      color: #4a4e69;
+      font-size: 1.1rem;
+      pointer-events: none;
+      text-align: center;
+      line-height: 2;
+    }
+
+    #input-bar {
+      padding: 16px 24px;
+      background: rgba(255,255,255,0.04);
+      border-top: 1px solid rgba(255,255,255,0.08);
+      display: flex;
+      gap: 10px;
+      max-width: 640px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    #word-input {
+      flex: 1;
+      padding: 12px 18px;
+      border-radius: 30px;
+      border: 2px solid rgba(255,255,255,0.15);
+      background: rgba(255,255,255,0.07);
+      color: #fffffe;
+      font-size: 1rem;
+      font-family: inherit;
+      outline: none;
+      transition: border-color .2s;
+    }
+
+    #word-input::placeholder { color: #6b6f9a; }
+    #word-input:focus { border-color: #ff8906; }
+
+    #submit-btn {
+      padding: 12px 24px;
+      border-radius: 30px;
+      border: none;
+      background: #ff8906;
+      color: #0f0e17;
+      font-size: 1rem;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      transition: opacity .2s, transform .1s;
+      white-space: nowrap;
+    }
+
+    #submit-btn:hover { opacity: .88; }
+    #submit-btn:active { transform: scale(.96); }
+    #submit-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    #toast {
+      position: fixed;
+      bottom: 90px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #ff8906;
+      color: #0f0e17;
+      padding: 8px 20px;
+      border-radius: 20px;
+      font-weight: 700;
+      font-size: .9rem;
+      opacity: 0;
+      transition: opacity .3s, transform .3s;
+      pointer-events: none;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Teacher mode toggle */
+    #clear-btn {
+      font-size: .75rem;
+      padding: 4px 12px;
+      border-radius: 20px;
+      border: 1px solid rgba(255,80,80,.4);
+      background: transparent;
+      color: rgba(255,100,100,.7);
+      cursor: pointer;
+      transition: all .2s;
+    }
+    #clear-btn:hover { background: rgba(255,80,80,.15); color: #ff6464; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>☁️ 即時文字雲</h1>
+    <div style="display:flex;gap:10px;align-items:center">
+      <button id="clear-btn">清除全部</button>
+      <span id="counter">0 個詞</span>
+    </div>
+  </header>
+
+  <div id="cloud-wrap">
+    <canvas id="wordcloud" width="900" height="500"></canvas>
+    <div id="empty-hint">等待大家送出詞語…<br><small>在下方輸入你的想法 👇</small></div>
+  </div>
+
+  <div style="padding:0 24px 8px;text-align:center;max-width:640px;margin:0 auto;width:100%">
+    <p style="font-size:.75rem;color:#4a4e69">每人可以送出多個詞，熱門詞會顯示更大</p>
+  </div>
+
+  <div id="input-bar">
+    <input id="word-input" type="text" placeholder="輸入一個詞…" maxlength="15" autocomplete="off">
+    <button id="submit-btn">送出</button>
+  </div>
+
+  <div id="toast">已送出！</div>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+    import { getFirestore, collection, addDoc, deleteDoc, getDocs, onSnapshot, query, serverTimestamp }
+      from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBtyW0pm5uoTPXdNtButsbNApmIL3uuUgQ",
+      authDomain: "fir-test-4f91d.firebaseapp.com",
+      projectId: "fir-test-4f91d",
+      storageBucket: "fir-test-4f91d.firebasestorage.app",
+      messagingSenderId: "794618146191",
+      appId: "1:794618146191:web:dc18e1abaf910862ebeffa"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const wordsRef = collection(db, 'wordcloud_words');
+
+    const canvas = document.getElementById('wordcloud');
+    const emptyHint = document.getElementById('empty-hint');
+    const counter = document.getElementById('counter');
+    const input = document.getElementById('word-input');
+    const btn = document.getElementById('submit-btn');
+    const toast = document.getElementById('toast');
+
+    let renderTimer = null;
+
+    function resizeCanvas() {
+      const wrap = document.getElementById('cloud-wrap');
+      const w = Math.min(wrap.clientWidth - 32, 960);
+      const h = Math.max(wrap.clientHeight - 32, 300);
+      canvas.width = w;
+      canvas.height = h;
+    }
+
+    resizeCanvas();
+    window.addEventListener('resize', () => { resizeCanvas(); });
+
+    function renderCloud(wordList) {
+      if (renderTimer) clearTimeout(renderTimer);
+      renderTimer = setTimeout(() => {
+        resizeCanvas();
+        if (wordList.length === 0) {
+          emptyHint.style.display = 'block';
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          return;
+        }
+        emptyHint.style.display = 'none';
+
+        const maxCount = wordList[0][1];
+        WordCloud(canvas, {
+          list: wordList,
+          gridSize: Math.max(8, Math.round(canvas.width / 80)),
+          weightFactor(size) {
+            return Math.max(14, (size / maxCount) * (canvas.width / 8));
+          },
+          fontFamily: "'Microsoft JhengHei', 'Noto Sans TC', sans-serif",
+          color() {
+            const hues = [200, 220, 160, 280, 30, 340];
+            const h = hues[Math.floor(Math.random() * hues.length)];
+            return `hsl(${h}, 80%, 65%)`;
+          },
+          rotateRatio: 0.25,
+          rotationSteps: 2,
+          backgroundColor: '#0f0e17',
+          wait: 20,
+          shrinkToFit: true,
+        });
+      }, 300);
+    }
+
+    // Real-time listener
+    onSnapshot(query(wordsRef), (snapshot) => {
+      const freq = {};
+      snapshot.forEach(doc => {
+        const w = (doc.data().word || '').trim();
+        if (w) freq[w] = (freq[w] || 0) + 1;
+      });
+
+      const total = snapshot.size;
+      counter.textContent = `${total} 個詞`;
+
+      const list = Object.entries(freq).sort((a, b) => b[1] - a[1]);
+      renderCloud(list);
+    });
+
+    // Submit
+    async function submitWord() {
+      const word = input.value.trim();
+      if (!word) return;
+      btn.disabled = true;
+      try {
+        await addDoc(wordsRef, { word, ts: serverTimestamp() });
+        input.value = '';
+        showToast(`「${word}」已送出！`);
+      } finally {
+        btn.disabled = false;
+        input.focus();
+      }
+    }
+
+    btn.addEventListener('click', submitWord);
+    input.addEventListener('keypress', e => { if (e.key === 'Enter') submitWord(); });
+
+    // Clear all
+    document.getElementById('clear-btn').addEventListener('click', async () => {
+      if (!confirm('確定要清除所有詞語嗎？')) return;
+      const snap = await getDocs(wordsRef);
+      await Promise.all(snap.docs.map(d => deleteDoc(d.ref)));
+    });
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2000);
+    }
+  </script>
+</body>
+</html>
